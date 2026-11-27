@@ -234,7 +234,7 @@ describe('SyncCategoriesSection', () => {
     expect(row('Dictionaries').closest('li')!.textContent).not.toContain('Readest Cloud');
   });
 
-  test('shows Local only when no cloud sync provider is active and paused notice when third-party is paused', () => {
+  test('shows Local only when no cloud sync provider is active (fork: the plan gate is off)', () => {
     useSettingsStore.setState({
       settings: { ...base, readestCloud: { enabled: false } },
     } as never);
@@ -256,23 +256,22 @@ describe('SyncCategoriesSection', () => {
     } as never);
     renderSection('free');
 
-    expect(
-      screen.getByText('Paused on Google Drive — upgrade or enable Readest Cloud to resume'),
-    ).toBeTruthy();
-    expect(row('Books').closest('li')!.textContent).toContain('Local only');
+    // Fork-local: the plan gate is off, so a free plan's Google Drive stays an
+    // active backend instead of being reported as paused.
+    expect(row('Books').closest('li')!.textContent).toContain('Google Drive');
+    expect(row('Books').closest('li')!.textContent).not.toContain('Local only');
+    expect(screen.queryByText(/Paused on/)).toBeNull();
   });
 
-  test('says the third-party provider is paused while Readest Cloud keeps syncing', () => {
+  test('keeps a third-party provider next to Readest Cloud on a free plan (fork: ungated)', () => {
     useSettingsStore.setState({
       settings: { ...base, readestCloud: { enabled: true }, googleDrive: { enabled: true } },
     } as never);
     renderSection('free');
 
-    expect(
-      screen.getByText('Synced to Readest Cloud; paused on Google Drive — upgrade to resume'),
-    ).toBeTruthy();
     const booksLi = row('Books').closest('li')!.textContent;
     expect(booksLi).toContain('Readest Cloud');
-    expect(booksLi).not.toContain('Google Drive');
+    expect(booksLi).toContain('Google Drive');
+    expect(screen.queryByText(/Paused on/)).toBeNull();
   });
 });

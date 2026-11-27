@@ -7,6 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * which showed "Loading profile..." for a second before bouncing to /auth.
  * A signed-out reader now goes straight to sign-in; a signed-in free one
  * still gets the plans page.
+ *
+ * Fork-local: the cloud-sync gate is off (`CLOUD_SYNC_REQUIRES_PREMIUM` is
+ * false), so these rows carry no Premium badge and open their config sub-page
+ * for every reader instead of routing anywhere.
  */
 
 const push = vi.fn();
@@ -49,19 +53,22 @@ afterEach(() => {
   auth.user = null;
 });
 
-describe('IntegrationsPanel premium cloud-sync rows', () => {
-  it.each(premiumRows)('opens sign-in directly for %s when signed out', (title) => {
+describe('IntegrationsPanel cloud-sync rows (fork: ungated)', () => {
+  it.each(premiumRows)('opens the config sub-page for %s when signed out', (title) => {
     render(<IntegrationsPanel />);
+    expect(screen.queryByText('Premium')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/auth\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
+    // The row list gives way to the sub-page of that provider.
+    expect(screen.queryByRole('button', { name: title })).toBeNull();
   });
 
-  it.each(premiumRows)('opens the plans page for %s on a free plan', (title) => {
+  it.each(premiumRows)('opens the config sub-page for %s on a free plan', (title) => {
     auth.user = { id: 'u1' };
     render(<IntegrationsPanel />);
+    expect(screen.queryByText('Premium')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: title })).toBeNull();
   });
 });
