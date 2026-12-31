@@ -116,6 +116,15 @@ vi.mock('@/services/tts/BufferedTTSClient', () => ({
       h.customArgs = args;
       return;
     }
+    // Fork: Baidu TTS is a keyless network engine that stays out of every test
+    // that enumerates engines, so it gets its own inert branch.
+    if ((args[0] as { id: string }).id === 'baidu-tts') {
+      Object.assign(this, mockClient('baidu-tts'), bufferedExtras());
+      (this['init'] as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+      (this['getAllVoices'] as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+      (this['getVoices'] as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+      return;
+    }
     h.bufferedArgs.push(args);
     Object.assign(this, mockClient('readest-tts'), bufferedExtras());
     (this['init'] as ReturnType<typeof vi.fn>).mockImplementation(async function (this: {

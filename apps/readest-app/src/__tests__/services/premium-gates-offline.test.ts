@@ -155,17 +155,19 @@ describe('premium gates of user-configured endpoints while the session cannot re
     expect(await customTTSReady()).toBe(true);
   });
 
-  it('keeps them closed for a free account', async () => {
+  // Fork-local: the custom translator and custom TTS gates are off, so these
+  // user-configured endpoints stay open whatever the plan or session state.
+  it('keeps them open for a free account (fork: the gates are off)', async () => {
     localStorage.setItem('token', storedToken('free'));
-    expect(await lookupBank()).toEqual({ ok: false, reason: 'unsupported' });
-    expect(mocks.lookupInContext).not.toHaveBeenCalled();
-    expect(await canAskAIForHint()).toBe(false);
-    expect(await customTTSReady()).toBe(false);
+    expect(await lookupBank()).toMatchObject({ ok: true });
+    expect(mocks.lookupInContext).toHaveBeenCalled();
+    expect(await canAskAIForHint()).toBe(true);
+    expect(await customTTSReady()).toBe(true);
   });
 
-  it('keeps them closed once signed out', async () => {
-    expect(await lookupBank()).toEqual({ ok: false, reason: 'unsupported' });
-    expect(await canAskAIForHint()).toBe(false);
-    expect(await customTTSReady()).toBe(false);
+  it('keeps them open once signed out (fork: the gates are off)', async () => {
+    expect(await lookupBank()).toMatchObject({ ok: true });
+    expect(await canAskAIForHint()).toBe(true);
+    expect(await customTTSReady()).toBe(true);
   });
 });

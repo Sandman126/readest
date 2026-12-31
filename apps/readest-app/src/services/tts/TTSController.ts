@@ -51,6 +51,8 @@ import { CachingProvider, type SectionMark } from './providers/cache';
 import { ReadestVoiceProvider } from './providers/readest';
 import { canHaveNeuTTS, createNeuTTSReadingProvider } from './providers/neutts';
 import { OpenAICompatibleSpeechProvider } from './providers/openaiCompatible';
+// Fork: Baidu TTS, a free Chinese engine with no key or account.
+import { BaiduSpeechProvider } from './providers/baidu';
 import type { CustomTTSService } from '@/types/customTTS';
 import { getSignedInToken, isCustomTTSAllowed } from '@/utils/access';
 import { SectionTimeline, TimelineSentence } from './SectionTimeline';
@@ -456,6 +458,9 @@ export class TTSController extends EventTarget {
   // The user's own OpenAI-compatible services (premium, BYOK): like Readest
   // Voice, never the default engine, only chosen by picking one of its voices.
   ttsCustomClient: BufferedTTSClient;
+  // Fork: Baidu TTS (free, Chinese only, keyless). Never the default engine:
+  // only chosen by picking one of its voices.
+  ttsBaiduClient: BufferedTTSClient;
   // Supplied by the reader (setCustomTTSServices) so the controller stays free
   // of store imports.
   #customTTSServices: () => CustomTTSService[] = () => [];
@@ -468,6 +473,8 @@ export class TTSController extends EventTarget {
   ttsEdgeVoices: TTSVoice[] = [];
   ttsReadestVoices: TTSVoice[] = [];
   ttsCustomVoices: TTSVoice[] = [];
+  // Fork: voices of the Baidu engine.
+  ttsBaiduVoices: TTSVoice[] = [];
   ttsNeuTTSVoices: TTSVoice[] = [];
   ttsNativeVoices: TTSVoice[] = [];
   ttsTargetLang: string = '';
@@ -512,6 +519,13 @@ export class TTSController extends EventTarget {
     );
     this.ttsCustomClient = new BufferedTTSClient(
       cacheStore ? new CachingProvider(customProvider, cacheStore) : customProvider,
+      this,
+      appService,
+    );
+    // Fork: Baidu TTS. Cached like the other synthetic engines.
+    const baiduProvider = new BaiduSpeechProvider();
+    this.ttsBaiduClient = new BufferedTTSClient(
+      cacheStore ? new CachingProvider(baiduProvider, cacheStore) : baiduProvider,
       this,
       appService,
     );
@@ -847,6 +861,7 @@ export class TTSController extends EventTarget {
     // but for an on-device voice. Results are still taken in priority order.
     const readestReady = withinEngineTimeout(this.ttsReadestClient.init(), false);
     const customReady = withinEngineTimeout(this.ttsCustomClient.init(), false);
+    const baiduReady = withinEngineTimeout(this.ttsBaiduClient.init(), false);
     const edgeReady = withinEngineTimeout(this.ttsEdgeClient.init(), false);
     const nativeReady = this.ttsNativeClient
       ? withinEngineTimeout(this.ttsNativeClient.init(), false)
@@ -871,18 +886,30 @@ export class TTSController extends EventTarget {
     if (customOk) {
       availableClients.push(this.ttsCustomClient);
     }
+    // Fork: Baidu TTS last of all. It is a Chinese-only network engine, so it
+    // must never become the default for a book in another language.
+    const baiduOk = await baiduReady;
+    if (baiduOk) {
+      availableClients.push(this.ttsBaiduClient);
+    }
     await neuttsReady;
     if (this.ttsNeuTTSClient && this.ttsNeuTTSVoices.length > 0) {
       availableClients.push(this.ttsNeuTTSClient);
     }
     // An engine whose init failed or timed out has no voices to list.
-    [this.ttsWebVoices, this.ttsEdgeVoices, this.ttsReadestVoices, this.ttsCustomVoices] =
-      await Promise.all([
-        withinEngineTimeout(this.ttsWebClient.getAllVoices(), []),
-        withinEngineTimeout(this.ttsEdgeClient.getAllVoices(), []),
-        readestOk ? withinEngineTimeout(this.ttsReadestClient.getAllVoices(), []) : [],
-        customOk ? this.ttsCustomClient.getAllVoices() : [],
-      ]);
+    [
+      this.ttsWebVoices,
+      this.ttsEdgeVoices,
+      this.ttsReadestVoices,
+      this.ttsCustomVoices,
+      this.ttsBaiduVoices,
+    ] = await Promise.all([
+      withinEngineTimeout(this.ttsWebClient.getAllVoices(), []),
+      withinEngineTimeout(this.ttsEdgeClient.getAllVoices(), []),
+      readestOk ? withinEngineTimeout(this.ttsReadestClient.getAllVoices(), []) : [],
+      customOk ? this.ttsCustomClient.getAllVoices() : [],
+      baiduOk ? this.ttsBaiduClient.getAllVoices() : [],
+    ]);
     this.#availableClients = availableClients;
     // Reading may have begun without them.
     if (this.ttsLang) this.setPrimaryLang(this.ttsLang);
@@ -1695,6 +1722,9 @@ export class TTSController extends EventTarget {
   #downloadClient(): BufferedTTSClient {
     if (this.ttsClient === this.ttsReadestClient) return this.ttsReadestClient;
     if (this.ttsClient === this.ttsCustomClient) return this.ttsCustomClient;
+    // Fork: otherwise a Baidu listener would get Edge audio in the pack, which
+    // their own voice never asks the cache for.
+    if (this.ttsClient === this.ttsBaiduClient) return this.ttsBaiduClient;
     return this.ttsEdgeClient;
   }
 
@@ -1704,7 +1734,13 @@ export class TTSController extends EventTarget {
     const preferred = TTSUtils.getPreferredClient(lang);
     const storage = this.#cacheStore?.canStoreDownloads();
     this.ttsLang = lang;
-    for (const client of [this.ttsReadestClient, this.ttsCustomClient, this.ttsEdgeClient]) {
+    // Fork: the Baidu engine stands with the other remembered synthetic voices.
+    for (const client of [
+      this.ttsReadestClient,
+      this.ttsCustomClient,
+      this.ttsBaiduClient,
+      this.ttsEdgeClient,
+    ]) {
       if (client !== this.ttsEdgeClient && client.name !== preferred) continue;
       const [available, initialized] = await Promise.all([
         storage,
@@ -2045,6 +2081,7 @@ export class TTSController extends EventTarget {
     this.ttsEdgeClient.setSentenceGap(sec);
     this.ttsReadestClient.setSentenceGap(sec);
     this.ttsCustomClient.setSentenceGap(sec);
+    this.ttsBaiduClient.setSentenceGap(sec);
     this.ttsNeuTTSClient?.setSentenceGap(sec);
   }
 
@@ -2058,6 +2095,7 @@ export class TTSController extends EventTarget {
     this.ttsEdgeClient.setParagraphGap(sec);
     this.ttsReadestClient.setParagraphGap(sec);
     this.ttsCustomClient.setParagraphGap(sec);
+    this.ttsBaiduClient.setParagraphGap(sec);
     this.ttsNeuTTSClient?.setParagraphGap(sec);
   }
 
@@ -3512,6 +3550,9 @@ export class TTSController extends EventTarget {
     if (
       (this.ttsClient === this.ttsReadestClient && !this.#speaks(this.ttsReadestVoices, lang)) ||
       (this.ttsClient === this.ttsCustomClient && !this.#speaks(this.ttsCustomVoices, lang)) ||
+      // Fork: Baidu voices are zh-CN only, so an English book falls back to the
+      // default engine while the choice stays remembered for Chinese ones.
+      (this.ttsClient === this.ttsBaiduClient && !this.#speaks(this.ttsBaiduVoices, lang)) ||
       (this.ttsClient === this.ttsNeuTTSClient && !this.#speaks(this.ttsNeuTTSVoices, lang))
     ) {
       this.ttsClient = this.ttsEdgeClient.initialized ? this.ttsEdgeClient : this.ttsWebClient;
@@ -3523,6 +3564,7 @@ export class TTSController extends EventTarget {
     if (this.ttsEdgeClient.initialized) this.ttsEdgeClient.setPrimaryLang(lang);
     if (this.ttsReadestClient.initialized) this.ttsReadestClient.setPrimaryLang(lang);
     if (this.ttsCustomClient.initialized) this.ttsCustomClient.setPrimaryLang(lang);
+    if (this.ttsBaiduClient.initialized) this.ttsBaiduClient.setPrimaryLang(lang);
     if (this.ttsNeuTTSClient?.initialized) this.ttsNeuTTSClient.setPrimaryLang(lang);
     if (this.ttsWebClient.initialized) this.ttsWebClient.setPrimaryLang(lang);
     if (this.ttsNativeClient?.initialized) this.ttsNativeClient?.setPrimaryLang(lang);
@@ -3570,6 +3612,10 @@ export class TTSController extends EventTarget {
     const ttsCustomVoices = this.ttsCustomClient.initialized
       ? (await this.ttsCustomClient.getVoices(lang)).filter((group) => group.voices.length > 0)
       : [];
+    // Fork: the Baidu engine, listed after Readest Voice.
+    const ttsBaiduVoices = this.ttsBaiduClient.initialized
+      ? (await this.ttsBaiduClient.getVoices(lang)).filter((group) => group.voices.length > 0)
+      : [];
     // Asked again too: they may have been downloaded or deleted meanwhile.
     if (this.ttsNeuTTSClient?.initialized) {
       this.ttsNeuTTSVoices = await this.ttsNeuTTSClient.refreshVoices();
@@ -3587,6 +3633,7 @@ export class TTSController extends EventTarget {
       ...ttsCustomVoices,
       ...ttsNeuTTSVoices,
       ...ttsReadestVoices,
+      ...ttsBaiduVoices,
       ...ttsEdgeVoices,
       ...ttsNativeVoices,
       ...ttsWebVoices,
@@ -3633,6 +3680,13 @@ export class TTSController extends EventTarget {
       voiceId !== '' &&
       this.ttsReadestClient.initialized &&
       this.ttsReadestVoices.some((voice) => voice.id === voiceId && !voice.disabled);
+    // Fork: Baidu TTS. Same shape as Readest Voice — never the engine-default
+    // voice (''), so it cannot capture readers who never picked one of its
+    // voices.
+    const useBaiduTTS =
+      voiceId !== '' &&
+      this.ttsBaiduClient.initialized &&
+      this.ttsBaiduVoices.some((voice) => voice.id === voiceId && !voice.disabled);
     const useEdgeTTS = !!this.ttsEdgeVoices.find(
       (voice) => (voiceId === '' || voice.id === voiceId) && !voice.disabled,
     );
@@ -3647,6 +3701,9 @@ export class TTSController extends EventTarget {
       await this.ttsClient.setRate(this.ttsRate);
     } else if (useReadestTTS) {
       this.ttsClient = this.ttsReadestClient;
+      await this.ttsClient.setRate(this.ttsRate);
+    } else if (useBaiduTTS) {
+      this.ttsClient = this.ttsBaiduClient;
       await this.ttsClient.setRate(this.ttsRate);
     } else if (useEdgeTTS) {
       this.ttsClient = this.ttsEdgeClient;
@@ -4142,6 +4199,9 @@ export class TTSController extends EventTarget {
     }
     if (this.ttsCustomClient.initialized) {
       await this.ttsCustomClient.shutdown();
+    }
+    if (this.ttsBaiduClient.initialized) {
+      await this.ttsBaiduClient.shutdown();
     }
     if (this.ttsNeuTTSClient?.initialized) {
       await this.ttsNeuTTSClient.shutdown();

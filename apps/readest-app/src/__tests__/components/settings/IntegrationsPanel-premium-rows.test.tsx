@@ -7,6 +7,10 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
  * which showed "Loading profile..." for a second before bouncing to /auth.
  * A signed-out reader now goes straight to sign-in; a signed-in free one
  * still gets the plans page.
+ *
+ * Fork-local: the cloud-sync gate is off (`CLOUD_SYNC_REQUIRES_PREMIUM` is
+ * false), so these rows carry no Premium badge and open their config sub-page
+ * for every reader instead of routing anywhere.
  */
 
 const push = vi.fn();
@@ -60,20 +64,23 @@ afterEach(() => {
   auth.token = null;
 });
 
-describe('IntegrationsPanel premium cloud-sync rows', () => {
-  it.each(premiumRows)('opens sign-in directly for %s when signed out', (title) => {
+describe('IntegrationsPanel cloud-sync rows (fork: ungated)', () => {
+  it.each(premiumRows)('opens the config sub-page for %s when signed out', (title) => {
     render(<IntegrationsPanel />);
+    expect(screen.queryByText('Premium')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/auth\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
+    // The row list gives way to the sub-page of that provider.
+    expect(screen.queryByRole('button', { name: title })).toBeNull();
   });
 
-  it.each(premiumRows)('opens the plans page for %s on a free plan', (title) => {
+  it.each(premiumRows)('opens the config sub-page for %s on a free plan', (title) => {
     auth.user = { id: 'u1' };
     render(<IntegrationsPanel />);
+    expect(screen.queryByText('Premium')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: title })).toBeNull();
   });
 });
 
@@ -99,19 +106,21 @@ describe('IntegrationsPanel AI Services', () => {
     expect(cloud().textContent).toContain('Sign in to use it.');
     fireEvent.click(cloud());
     fireEvent.click(add());
+    // Fork-local: only Readest Cloud AI asks for sign-in; a service of the
+    // reader's own is ungated and opens its editor straight away.
     expect(push.mock.calls.map(([url]) => url)).toEqual([
       expect.stringMatching(/^\/auth\?redirect=/),
-      expect.stringMatching(/^\/auth\?redirect=/),
     ]);
+    expect(screen.getByLabelText('Base URL')).toBeTruthy();
   });
 
-  it('includes Readest Cloud AI on a free plan, where a service of their own is premium', () => {
+  it('includes Readest Cloud AI on a free plan, and a service of their own is ungated', () => {
     open('free');
     expect(cloud().textContent).toContain('Included with your account');
-    expect(add().textContent).toContain('Premium');
+    expect(add().textContent).not.toContain('Premium');
     fireEvent.click(add());
-    expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
-    expect(screen.queryByLabelText('Base URL')).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Base URL')).toBeTruthy();
   });
 
   it('has no Readest Cloud AI on a self-hosted server', () => {
